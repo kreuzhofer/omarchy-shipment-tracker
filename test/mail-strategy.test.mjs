@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeChrome, fakeDhl, fakeDhlAccount, fakeMail, fixture, makeWorld, toolAnswer } from "./harness.mjs";
-import { historyPage, trackerPage } from "./fixtures/amazon/pages.mjs";
+import { historyPage, hzsearchResultsPage, orderDetailsPage, trackerPage } from "./fixtures/amazon/pages.mjs";
 import {
   delivered, graphError, marketplaceShipped, messageList, noAccount, newsletter, orderConfirmation, otherCarrier, outForDelivery, shippingConfirmation, shopShipped, softeriaAccount,
 } from "./fixtures/mail/softeria.mjs";
@@ -350,6 +350,82 @@ test("every account looks for a mail row once; the one that owns it takes over, 
   await world.run("refresh");
   assert.equal(searches("Personal"), 0);
   assert.equal(searches("Business"), 1);
+});
+
+// A delivered Order found by the order search in the hzsearch layout has no
+// tracker link there; its details page has (#96).
+async function hzsearchWorld(t, details) {
+  const account = softeriaAccount({ mails: [shippingConfirmation({ orderId: ORDER_OLD, item: "Winterstiefel", at: "2026-09-20T09:00:00Z" })] });
+  const chrome = fakeChrome({
+    accounts: {
+      Personal: {
+        history: olderHistory,
+        trackers: { [`${ORDER_OLD}#0`]: deliveredTracker, "307-7777777-7777777#0": trackerPage({ orderId: "307-7777777-7777777" }) },
+        search: { [ORDER_OLD]: hzsearchResultsPage(ORDER_OLD, [{ orderId: ORDER_OLD, title: itemTitle }]) },
+        details: { [ORDER_OLD]: details },
+      },
+    },
+  });
+  const world = await mailWorld(t, account, { chrome });
+  await world.run("accounts", "add", "Personal", "--accept-risk");
+  await world.run("login", "amazon:Personal");
+  await connectMail(world, account);
+  world.chrome.navigations.length = 0;
+  return world;
+}
+const paths = (world) => world.chrome.navigations.map((n) => new URL(n.url).pathname.replace(/\/ref=.*$/, ""));
+
+test("a delivered Order the order search finds without a tracker link is read through its details page: Delivered after one run, the mail row gone", async (t) => {
+  const world = await hzsearchWorld(t, orderDetailsPage(ORDER_OLD, [{ packageIndex: 0, shipmentId: "Tdddddddd", title: itemTitle, image: "https://m.media-amazon.com/images/I/66DetailsAa._SS90_.jpg" }]));
+
+  assert.equal(await world.run("refresh"), 0);
+
+  assert.deepEqual(paths(world), ["/gp/css/order-history", "/your-orders/search", "/your-orders/order-details", "/progress-tracker/package", "/progress-tracker/package"]);
+  assert.equal(new URL(world.chrome.navigations[2].url).searchParams.get("orderID"), ORDER_OLD);
+  assert.deepEqual(await keys(world), [`amazon:${ORDER_OLD}#0`, "amazon:307-7777777-7777777#0"]);
+  const taken = await world.shipment(`amazon:${ORDER_OLD}#0`);
+  assert.deepEqual([taken.status, taken.account, taken.title, taken.hint], ["Delivered", "Personal", itemTitle, undefined]);
+  assert.equal(taken.imageUrl, "https://m.media-amazon.com/images/I/66DetailsAa._SS142_.jpg");
+  assert.equal((await world.sourcesFile()).connections["amazon:Personal"].health, "ok");
+  const line = world.logs.findLast((l) => l.startsWith("refresh: amazon read"));
+  assert.equal(line, "refresh: amazon read 5 page(s), 2 Shipment(s)");
+
+  // Terminal now: neither searched nor read again.
+  world.chrome.navigations.length = 0;
+  world.setClock("2026-09-29T12:00:00.000Z");
+  await world.run("refresh");
+  assert.deepEqual(paths(world), ["/gp/css/order-history", "/progress-tracker/package"]);
+});
+
+test("a details page without a tracker link leaves the Order owned and Unknown; the run doesn't fail and tries again next time", async (t) => {
+  const world = await hzsearchWorld(t, orderDetailsPage(ORDER_OLD, [{ packageIndex: 0, title: itemTitle, tracker: false }]));
+
+  assert.equal(await world.run("refresh"), 0);
+
+  assert.deepEqual(paths(world), ["/gp/css/order-history", "/your-orders/search", "/your-orders/order-details", "/progress-tracker/package"]);
+  const row = await world.shipment(`amazon:${ORDER_OLD}`);
+  assert.deepEqual([row.status, row.account], ["Unknown", "Personal"]);
+  assert.ok(row.connections.includes("amazon:Personal"), row.connections.join());
+  assert.equal(await world.shipment(`amazon:${ORDER_OLD}#0`), undefined);
+  assert.equal((await world.sourcesFile()).connections["amazon:Personal"].health, "ok");
+  const line = world.logs.findLast((l) => l.startsWith("refresh: amazon read"));
+  assert.equal(line, "refresh: amazon read 4 page(s), 1 Shipment(s), 1 order details page(s) without a tracker link");
+  assert.ok(!/\d{3}-\d{7}-\d{7}/.test(line), line);
+
+  world.chrome.navigations.length = 0;
+  world.setClock("2026-09-29T12:00:00.000Z");
+  assert.equal(await world.run("refresh"), 0);
+  assert.ok(paths(world).includes("/your-orders/order-details"), paths(world).join());
+});
+
+test("an order details page in a layout nobody knows doesn't fail the run either", async (t) => {
+  const world = await hzsearchWorld(t, "<!DOCTYPE html><html><body><div id=\"a-page\"><div class=\"new-orders-app\"></div></div></body></html>");
+
+  assert.equal(await world.run("refresh"), 0);
+
+  assert.equal((await world.shipment(`amazon:${ORDER_OLD}`)).status, "Unknown");
+  assert.equal((await world.sourcesFile()).connections["amazon:Personal"].health, "ok");
+  assert.ok(world.logs.some((l) => l.endsWith(", 1 order details page(s) without a tracker link")), world.logs.join("\n"));
 });
 
 // ---- 4. Migration of rows from before #59

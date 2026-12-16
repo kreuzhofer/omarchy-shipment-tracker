@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fakeChrome, fakeDhl, fixture, holdLock, makeWorld } from "./harness.mjs";
-import { businessHistoryPage, businessSearchNoResultsPage, historyPage, hzsearchResultsPage, searchNoResultsPage, trackerPage, unknownSearchPage } from "./fixtures/amazon/pages.mjs";
+import { businessHistoryPage, businessSearchNoResultsPage, historyPage, hzsearchResultsPage, orderDetailsPage, searchNoResultsPage, trackerPage, unknownSearchPage } from "./fixtures/amazon/pages.mjs";
 
 const ORDER_PAGE = "https://www.amazon.de/your-orders/order-details?orderID=";
 const P_ORDER = "401-1111111-1111111";
@@ -563,6 +563,8 @@ test("a page at the order search's URL that isn't the history and has Orders on 
 test("an order search answered in the hzsearch layout that finds the Order means 'owned', with nothing left unreadable", async (t) => {
   const routes = accountsRoutes();
   routes.accounts.Personal.search = { [MANUAL]: hzsearchResultsPage(MANUAL, [{ orderId: MANUAL, title: "Dockingstation" }]) };
+  // No tracker link in the result: its details page is read too (#96).
+  routes.accounts.Personal.details = { [MANUAL]: orderDetailsPage(MANUAL, [{ title: "Dockingstation", tracker: false }]) };
   const world = await world2(t, routes);
   await connect(world, "Personal");
   await world.run("add", MANUAL);
@@ -612,4 +614,34 @@ test("an hzsearch page without results means 'not owned'", async (t) => {
   assert.equal(await health(world, "Personal"), "ok");
   assert.deepEqual((await world.shipment(`amazon:${MANUAL}`)).probedBy, ["amazon:Personal"]);
   assert.ok(!world.logs.some((l) => /not readable|stopped/.test(l)), world.logs.join("\n"));
+});
+
+// ---- A delivered Order the search lists without a tracker link (#96)
+
+test("order details pages count against the page cap and are read only while a tracker page still fits", async (t) => {
+  const orders = Array.from({ length: 8 }, (_, i) => `41${i}-5555555-000000${i}`);
+  const manual = [MANUAL, OTHER_MANUAL, "405-5555555-5555555"];
+  const found = (id) => hzsearchResultsPage(id, [{ orderId: id, title: "Kabel" }]);
+  const world = await world2(t, {
+    accounts: {
+      Personal: {
+        history: historyPage(orders.map((id) => order(id))),
+        trackers: Object.assign({}, ...[...orders, ...manual].map((id) => tracker(id))),
+        search: Object.fromEntries(manual.map((id) => [id, found(id)])),
+        details: Object.fromEntries(manual.map((id) => [id, orderDetailsPage(id, [{ title: "Kabel" }])])),
+      },
+    },
+  });
+  await connect(world, "Personal");
+  for (const id of manual) await world.run("add", id);
+
+  assert.equal(await world.run("refresh"), 0);
+
+  // History, then search and details for two Orders (4 pages); the third
+  // search leaves 1 page, for a tracker page rather than its details page.
+  const navs = world.chrome.navigations.map((n) => new URL(n.url).pathname.split("/").slice(0, 3).join("/"));
+  assert.deepEqual(navs, ["/gp/css", "/your-orders/search", "/your-orders/order-details", "/your-orders/search", "/your-orders/order-details",
+    "/your-orders/search", "/progress-tracker/package"]);
+  assert.equal(await health(world, "Personal"), "ok");
+  for (const id of manual) assert.equal((await world.shipment(`amazon:${id}`)).account, "Personal");
 });

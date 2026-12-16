@@ -1,9 +1,10 @@
 // One Amazon account's run in its already open Chrome tab: the order history,
-// then at most 6 pages (order searches for manual Order IDs, then tracker
+// then at most 6 pages (order searches, and order details pages where a
+// search lists no tracker link, for manual Order IDs, then tracker
 // pages for non-Terminal Shipments), reached through the history's own links
 // and search form, with 4–12 s random gaps. Any sign-in or challenge page
 // stops the run at once; nothing is ever submitted or clicked.
-import { classifyPage, HISTORY_URL, inferCarrier, isEmptyOrderSearch, orderSearchUrl, parseHistory, parseTracker, renderState } from "./pages.mjs";
+import { classifyPage, HISTORY_URL, inferCarrier, isDigitalOrder, isEmptyOrderSearch, orderDetailsUrl, orderSearchUrl, parseHistory, parseOrderDetails, parseTracker, renderState } from "./pages.mjs";
 import { amazonStatus, parseEstimate } from "./status.mjs";
 import { isTrackingNumber } from "../carriers.mjs";
 import { isDropped } from "../retention.mjs";
@@ -36,6 +37,14 @@ const RENDER_WAIT_MS = 10_000;
 // history was read: that Order is left for the next run and counted in
 // `unprobed`.
 //
+// A search that found the Order but lists no tracker link for it (a delivered
+// Order in the hzsearch layout, #96) is followed by the Order's details page,
+// one more page against the cap, whose tracker links are taken as the
+// Order's Shipments. It is read only while two pages are left, so the
+// tracker page it leads to fits in the same run. A details page that can't be
+// read, or lists no tracker link, never stops the run: the Order stays owned,
+// is counted in `undetailed` and is tried again next run.
+//
 // `dropped` holds the keys retention dropped; their tracker pages are never
 // read again (see retention.mjs).
 //
@@ -46,7 +55,7 @@ const RENDER_WAIT_MS = 10_000;
 // read); `business`: the history was in the Business layout. `boxes`: the history's and order searches' delivery boxes for the
 // diagnostic line ({ boxes, withImage, hosts }, no IDs or URLs).
 export async function readAccount(tab, { known, sleep, now, timeZone, historyLoaded = false, lookFor = [], dropped = new Set() }) {
-  const result = { reason: null, readings: [], pages: 0, unmapped: 0, owned: [], notOwned: [], unprobed: 0, images: [], listed: null, boxes: { boxes: 0, withImage: 0, hosts: {} } };
+  const result = { reason: null, readings: [], pages: 0, unmapped: 0, owned: [], notOwned: [], unprobed: 0, undetailed: 0, images: [], listed: null, boxes: { boxes: 0, withImage: 0, hosts: {} } };
   const noteBoxes = ({ stats }) => {
     result.boxes.boxes += stats.boxes;
     result.boxes.withImage += stats.withImage;
@@ -101,6 +110,26 @@ export async function readAccount(tab, { known, sleep, now, timeZone, historyLoa
         listed.push(s);
         noteImages([s]);
       }
+    }
+    if (listed.some((l) => l.orderId === orderId) || isDigitalOrder(orderId) || budget < 2) continue;
+    budget--;
+    await gap(sleep);
+    result.pages++;
+    if (!(await tab.navigate(orderDetailsUrl(orderId)))) return { ...result, reason: "network" };
+    await settle(sleep);
+    const details = await readPage(tab);
+    if (details.reason) return { ...result, reason: details.reason };
+    const packages = parseOrderDetails(details.html, orderId);
+    if (!packages.ok || packages.shipments.length === 0) {
+      result.undetailed++;
+      continue;
+    }
+    // The title the Order already has (from mail) when the page names none.
+    const knownTitle = known(`amazon:${orderId}`)?.title;
+    for (const s of packages.shipments) {
+      s.title ??= knownTitle && knownTitle !== orderId ? knownTitle : null;
+      listed.push(s);
+      noteImages([s]);
     }
   }
 

@@ -207,7 +207,8 @@ async function applyAccountRun(stateDir, key, result, { now, counts, log, finish
   });
   log(`refresh: amazon read ${result.pages} page(s), ${readings.length} Shipment(s)`
     + `${result.unmapped ? `, ${result.unmapped} unmapped` : ""}`
-    + `${result.unprobed ? `, ${result.unprobed} order search(es) not readable` : ""}${reason ? `, stopped: ${reason}` : ""}`);
+    + `${result.unprobed ? `, ${result.unprobed} order search(es) not readable` : ""}`
+    + `${result.undetailed ? `, ${result.undetailed} order details page(s) without a tracker link` : ""}${reason ? `, stopped: ${reason}` : ""}`);
   if (result.listed != null) log(boxesLine(result));
 }
 
