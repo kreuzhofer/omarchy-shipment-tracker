@@ -197,6 +197,43 @@ export function hzsearchResultsPage(query, results = []) {
 // a recognisable empty search: a layout nobody knows yet.
 export const unknownSearchPage = () => `${head("Amazon.de")}<body>${NAV}<div id="a-page"><div class="new-orders-app" data-app="orders"></div></div></body></html>`;
 
+// An Order's details page (/your-orders/order-details?orderID=…, #96), in
+// the shape of a scrubbed live page: `.od-breadcrumbs`, then `data-component`
+// sections, among them `shipments` with one box per Shipment: its status
+// heading, its items (`itemImage`, `itemTitle`) and its buttons
+// (`shipmentConnections`) with the "Lieferung verfolgen" tracker link.
+// `shipments`: [{ packageIndex, shipmentId, title, image, status, tracker }];
+// `tracker: false` leaves the tracker link out. Below the Order, as live,
+// a cart flyout with product images of its own.
+function detailsShipment(orderId, { packageIndex = 0, shipmentId = `T${packageIndex}`, title = "Artikel", image = DEFAULT_IMAGE, status = "Zugestellt: 17. November", tracker = true }) {
+  const n = packageIndex;
+  const trackerButton = tracker ? `<span class="a-button a-button-normal a-spacing-mini a-button-base"><span class="a-button-inner"><a href="/progress-tracker/package?orderId=${orderId}&amp;_encoding=UTF8&amp;shipmentId=${shipmentId}&amp;packageIndex=${packageIndex}&amp;vt=NOTIFICATIONS&amp;ref_=ppx_hzod_shipconns_dt_b_fed_track_package_${n}&amp;noPtRedirect=1" class="a-button-text">Lieferung verfolgen</a></span></span>` : "";
+  return `<div class="a-box"><div class="a-box-inner"><div class="a-fixed-right-grid"><div class="a-fixed-right-grid-inner" style="padding-right:250px">
+<div class="" data-component="shipmentsLeftGrid"><div class="a-fixed-right-grid-col a-col-left" style="padding-right:3.2%;float:left;">
+<div class="" data-component="shipmentStatus"><div class="a-row"><div class="a-section"><div class="a-row"><h4 class="a-color-base od-status-message"><span>${esc(status)}</span></h4></div><div class="a-row od-status-message"><span>Das Paket wurde zugestellt.</span></div></div></div></div>
+<div class="" data-component="purchasedItems"><div class="a-row a-spacing-top-base"><div class="a-fixed-left-grid a-spacing-base"><div class="a-fixed-left-grid-inner" style="padding-left:100px">
+<div class="" data-component="purchasedItemsLeftGrid"><div class="a-fixed-left-grid-col a-col-left" style="width:100px;margin-left:-100px;float:left;"><div class="" data-component="itemImage"><div class="aok-relative"><a class="a-link-normal" href="/dp/B000000000?ref_=ppx_hzod_image_dt_b_fed_asin_title_${n}_0">${image === null ? "" : `<img alt="${esc(title)}" src="${esc(image)}" height="90" width="90">`}</a></div></div></div></div>
+<div class="" data-component="purchasedItemsRightGrid"><div class="a-fixed-left-grid-col a-col-right" style="padding-left:1.5%;float:left;"><div class="" data-component="itemTitle"><div class="a-row"><a class="a-link-normal" href="/dp/B000000000?ref_=ppx_hzod_title_dt_b_fed_asin_title_${n}_0">${esc(title)}</a></div></div>
+<div class="" data-component="itemConnections"><div class="a-row a-spacing-top-mini"><span class="a-button a-button-normal a-spacing-mini a-button-primary"><span class="a-button-inner"><a href="/gp/buyagain?ats=example&amp;ref_=ppx_hzod_itemconns_dt_b_bia_item_f_${n}_0" class="a-button-text"><div class="od-buy-it-again-button__text">Nochmals kaufen</div></a></span></span></div></div></div></div>
+</div></div></div></div></div></div>
+<div class="" data-component="shipmentsRightGrid"><div class="a-fixed-right-grid-col a-col-right" style="width:250px;margin-right:-250px;float:left;"><div class="" data-component="shipmentConnections"><div class="a-button-stack a-spacing-mini">
+<span class="a-button a-button-normal a-spacing-mini a-button-primary"><span class="a-button-inner"><a href="/ps/product-support/order?orderId=${orderId}&amp;ref_=ppx_hzod_shipconns_dt_b_fed_product_support_${n}" class="a-button-text">Produktsupport erhalten</a></span></span>${trackerButton}
+<span class="a-button a-button-normal a-spacing-mini a-button-base"><span class="a-button-inner"><a href="/spr/returns/cart?orderId=${orderId}&amp;ref_=ppx_hzod_shipconns_dt_b_fed_return_${n}" class="a-button-text">Artikel zurücksenden</a></span></span>
+</div></div></div></div>
+</div></div></div></div>`;
+}
+
+export function orderDetailsPage(orderId, shipments = [{}]) {
+  return `${head("Bestelldetails")}<body>${NAV}<div id="a-page"><div class="a-container"><div class="" data-component="orderCard">
+<div class="" data-component="breadcrumb"><div class="a-section a-spacing-base"><ul class="a-unordered-list a-horizontal od-breadcrumbs"><li class="od-breadcrumbs__crumb"><span class="a-list-item"><a class="a-link-normal" href="/gp/css/homepage.html/ref=ppx_hzod_bc_dt_b_ya">Mein Konto</a></span></li><li class="od-breadcrumbs__crumb od-breadcrumbs__crumb--divider"><span class="a-list-item">›</span></li><li class="od-breadcrumbs__crumb"><span class="a-list-item"><a class="a-link-normal" href="/gp/your-account/order-history/ref=ppx_hzod_bc_dt_b_yo">Meine Bestellungen</a></span></li><li class="od-breadcrumbs__crumb od-breadcrumbs__crumb--divider"><span class="a-list-item">›</span></li><li class="od-breadcrumbs__crumb od-breadcrumbs__crumb--current"><span class="a-list-item"><span class="a-color-state">Bestelldetails</span></span></li></ul></div></div>
+<div class="" data-component="title"><div class="" data-component="orderDetailsTitle"><h1>Bestelldetails</h1></div></div>
+<div class="" data-component="briefOrderInfoInvoice"><div class="" data-component="orderDateLabel"><span>Bestellung aufgegeben</span></div><div class="" data-component="orderDate"><span>30. August 2026</span></div><div class="" data-component="orderIdLabel"><span>Bestellnummer</span></div><div class="" data-component="orderId"><span>${orderId}</span></div></div>
+<div class="" data-component="orderSummary"><div class="" data-component="shippingAddress"><h5>Versandadresse</h5><ul class="a-unordered-list a-nostyle a-vertical"><li><span class="a-list-item">Erika Mustermann</span></li><li><span class="a-list-item">Musterstraße 1<br>12345 Musterstadt</span></li></ul></div></div>
+<div class="" data-component="shipments"><div class="a-box-group">${shipments.map((s) => detailsShipment(orderId, s)).join("")}</div></div>
+</div></div></div>
+<div id="ewc-content"><div class="a-row ewc-item"><a class="a-link-normal sc-product-link" href="/dp/B000000001"><img class="sc-product-image" src="https://m.media-amazon.com/images/I/cartitem._SS100_.jpg"></a></div></div>${RECOMMENDATIONS}</body></html>`;
+}
+
 // A progress-tracker page. `state` is merged over a delivered-by-DHL default;
 // `carrierLine` is the delivery card's heading ("Versendet mit DHL").
 export function trackerPage(state, { carrierLine } = {}) {

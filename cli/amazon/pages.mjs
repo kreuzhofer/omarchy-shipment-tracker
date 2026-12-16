@@ -191,6 +191,44 @@ function imageUrls(tag) {
   return urls;
 }
 
+// An Order's details page (`orderDetailsUrl`, #96): read when an order search
+// found the Order but listed no tracker link for it, as for a delivered
+// Order in the hzsearch layout. The page has `.od-breadcrumbs` and
+// `data-component` sections: `shipments` with one box per Shipment, each
+// with a status heading ("Zugestellt: …"), its items (`itemImage`,
+// `itemTitle`) and then its buttons (`shipmentConnections`), among them the
+// "Lieferung verfolgen" tracker link. Returns { ok: true, shipments: [{
+// orderId, packageIndex, href, title, imageUrl }] } with one entry per
+// tracker link of `orderId` (possibly none), or { ok: false } when the page
+// isn't an order-details page. A Shipment's title and image are the first
+// item's before its tracker link, after the one before; null when not found.
+const DETAILS_PAGE = /class="(?:[^"]*\s)?od-breadcrumbs[\s"]|data-component="(?:orderCard|shipments)"/;
+const ITEM_IMAGE_SECTION = /data-component="itemImage"/;
+const ITEM_TITLE_SECTION = /data-component="itemTitle"/;
+
+export function parseOrderDetails(html, orderId) {
+  if (!DETAILS_PAGE.test(html)) return { ok: false };
+  const shipments = [];
+  let from = Math.max(0, html.search(/data-component="shipments"/));
+  for (const link of html.slice(from).matchAll(new RegExp(TRACKER_LINK.source, "g"))) {
+    const at = from + link.index;
+    const scope = html.slice(from, at);
+    from = at + link[0].length;
+    const href = new URL(decodeEntities(link[1]), ORIGIN);
+    const packageIndex = href.searchParams.get("packageIndex") ?? "0";
+    if (href.searchParams.get("orderId") !== orderId || isDigitalOrder(orderId)) continue;
+    if (shipments.some((s) => s.packageIndex === packageIndex)) continue;
+    const image = scope.search(ITEM_IMAGE_SECTION);
+    const title = scope.search(ITEM_TITLE_SECTION);
+    shipments.push({
+      orderId, packageIndex, href: href.toString(),
+      title: title < 0 ? null : productTitle("", scope.slice(title)),
+      imageUrl: image < 0 ? null : itemImage(scope.slice(image), {}),
+    });
+  }
+  return { ok: true, shipments };
+}
+
 // An order search page that found nothing (#75). Since #59 every account
 // searches for the Orders only mail knows, so most searches find nothing, and
 // the answer need not be in the history's markup at all. Such a page is: at

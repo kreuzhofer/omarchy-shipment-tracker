@@ -198,6 +198,7 @@ export function fakeChrome(allRoutes = {}, { launchFails = false, busy = false }
         if (u.pathname.startsWith("/gp/css/order-history")) page = routes.history;
         else if (u.pathname === "/progress-tracker/package") page = routes.trackers?.[`${u.searchParams.get("orderId")}#${u.searchParams.get("packageIndex")}`];
         else if (u.pathname.startsWith("/your-orders/search")) page = routes.search?.[u.searchParams.get("search")];
+        else if (u.pathname === "/your-orders/order-details") page = routes.details?.[u.searchParams.get("orderID")];
         if (page === undefined) throw Object.assign(new Error(`unexpected navigation to ${u.pathname}`), { code: "unexpected" });
         return (ctx) => {
           const p = typeof page === "function" ? page(ctx) : page;
